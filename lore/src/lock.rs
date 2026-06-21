@@ -296,3 +296,99 @@ async fn file_release_local(
     )
     .await
 }
+
+/// Message types for lock messaging (mirrored from lore-revision).
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum LoreLockMessageType {
+    /// Request the lock holder to release the lock.
+    UnlockRequest,
+    /// General message to the lock holder.
+    General,
+}
+
+impl Default for LoreLockMessageType {
+    fn default() -> Self {
+        Self::General
+    }
+}
+
+/// Arguments for sending a message to a file lock holder.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, LoreArgs)]
+#[handler(file_message_send_local)]
+pub struct LoreLockFileMessageSendArgs {
+    /// Path of the file whose lock the message concerns.
+    pub file_path: LoreString,
+    /// Branch the lock is on.
+    pub branch: LoreString,
+    /// User ID of the lock holder to send the message to.
+    pub to_user_id: LoreString,
+    /// Type of message being sent.
+    pub message_type: LoreString,
+    /// Optional note attached to the message.
+    pub note: LoreString,
+}
+
+/// Sends a message to the holder of a file lock.
+///
+/// This allows desktop users to request unlock from lock holders through
+/// the VCS layer. The message is delivered via the notification system
+/// to the lock holder.
+///
+/// # Events
+///
+/// ## Standard Events
+///
+/// These events are emitted by all interface functions:
+///
+/// | Event | Description |
+/// |-------|-------------|
+/// | [`LoreEvent::Log`](crate::interface::LoreEvent::Log) | Diagnostic messages throughout execution |
+/// | [`LoreEvent::Error`](crate::interface::LoreEvent::Error) | Emitted when an error occurs |
+/// | [`LoreEvent::Complete`](crate::interface::LoreEvent::Complete) | Always emitted at the end (`status: 0` success, `status: 1` failure) |
+/// | [`LoreEvent::End`](crate::interface::LoreEvent::End) | Always emitted after `Complete` to signal callback termination |
+///
+/// ## Lock Events
+///
+/// | Event | Description |
+/// |-------|-------------|
+/// | [`LoreEvent::LockMessageSend`](crate::interface::LoreEvent::LockMessageSend) | Emitted when a message is successfully sent to a lock holder |
+/// | [`LoreEvent::LockMessageSendError`](crate::interface::LoreEvent::LockMessageSendError) | Emitted when a message could not be sent |
+pub async fn file_message_send(
+    globals: LoreGlobalArgs,
+    args: LoreLockFileMessageSendArgs,
+    callback: LoreEventCallback,
+) -> i32 {
+    dispatch_call(globals, args, callback, file_message_send_local).await
+}
+
+async fn file_message_send_local(
+    globals: LoreGlobalArgs,
+    args: LoreLockFileMessageSendArgs,
+    callback: LoreEventCallback,
+) -> i32 {
+    repository_call_read(
+        globals,
+        callback,
+        args,
+        file_message_send,
+        move |repository, args| {
+            let message_type = match args.message_type.as_str() {
+                "unlockRequest" => lore_revision::lock::file::message_send::LoreLockMessageType::UnlockRequest,
+                _ => lore_revision::lock::file::message_send::LoreLockMessageType::General,
+            };
+
+            let options = lore_revision::lock::file::message_send::MessageSendOptions {
+                file_path: args.file_path.to_string(),
+                branch: args.branch.to_string(),
+                to_user_id: args.to_user_id.to_string(),
+                message_type,
+                note: args.note.to_string(),
+            };
+
+            lore_revision::lock::file::message_send::message_send(repository, options)
+        },
+    )
+    .await
+}

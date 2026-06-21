@@ -3499,6 +3499,81 @@ pub extern "C" fn lore_lock_file_release_async(
     run_asynchronously(globals, args, callback, crate::lock::file_release);
 }
 
+pub type LoreLockFileMessageSendArgs = crate::lock::LoreLockFileMessageSendArgs;
+
+/// Send a message to the holder of a file lock.
+///
+/// This allows desktop users to request unlock from lock holders through
+/// the VCS layer.
+///
+/// # Events
+///
+/// Events are delivered via the callback as `lore_event_t`. Use the `tag`
+/// field to identify the event type.
+///
+/// ## Standard Events
+///
+/// These events are emitted by all interface functions:
+///
+/// | Tag | Data Type | Description |
+/// |-----|-----------|-------------|
+/// | `LORE_EVENT_LOG` | `lore_log_event_data_t` | Diagnostic messages
+/// | `LORE_EVENT_ERROR` | `lore_error_event_data_t` | Error occurred
+/// | `LORE_EVENT_COMPLETE` | `lore_complete_event_data_t` | End of execution
+/// | `LORE_EVENT_END` | `lore_end_event_data_t` | Callback termination |
+///
+/// ## Lock Events
+///
+/// | Tag | Data Type | Description |
+/// |-----|-----------|-------------|
+/// | `LORE_EVENT_LOCK_MESSAGE_SEND` | `lore_lock_file_message_send_event_data_t` |
+/// | Message sent to lock holder |
+/// | `LORE_EVENT_LOCK_MESSAGE_SEND_ERROR` | `lore_lock_file_message_send_error_event_data_t` |
+/// | Message could not be sent |
+#[unsafe(no_mangle)]
+pub extern "C" fn lore_lock_file_message_send(
+    globals: &LoreGlobalArgs,
+    args: &LoreLockFileMessageSendArgs,
+    callback: LoreEventCallbackConfig,
+) -> i32 {
+    run_synchronously(globals, args, callback, crate::lock::file_message_send)
+}
+
+/// Asynchronous version of `lore_lock_file_message_send`.
+///
+/// # Events
+///
+/// Events are delivered via the callback as `lore_event_t`. Use the `tag`
+/// field to identify the event type.
+///
+/// ## Standard Events
+///
+/// These events are emitted by all interface functions:
+///
+/// | Tag | Data Type | Description |
+/// |-----|-----------|-------------|
+/// | `LORE_EVENT_LOG` | `lore_log_event_data_t` | Diagnostic messages
+/// | `LORE_EVENT_ERROR` | `lore_error_event_data_t` | Error occurred
+/// | `LORE_EVENT_COMPLETE` | `lore_complete_event_data_t` | End of execution
+/// | `LORE_EVENT_END` | `lore_end_event_data_t` | Callback termination |
+///
+/// ## Lock Events
+///
+/// | Tag | Data Type | Description |
+/// |-----|-----------|-------------|
+/// | `LORE_EVENT_LOCK_MESSAGE_SEND` | `lore_lock_file_message_send_event_data_t` |
+/// | Message sent to lock holder |
+/// | `LORE_EVENT_LOCK_MESSAGE_SEND_ERROR` | `lore_lock_file_message_send_error_event_data_t` |
+/// | Message could not be sent |
+#[unsafe(no_mangle)]
+pub extern "C" fn lore_lock_file_message_send_async(
+    globals: &LoreGlobalArgs,
+    args: &LoreLockFileMessageSendArgs,
+    callback: LoreEventCallbackConfig,
+) {
+    run_asynchronously(globals, args, callback, crate::lock::file_message_send)
+}
+
 pub type LoreLinkAddArgs = crate::link::LoreLinkAddArgs;
 
 /// Add a link to another repository.

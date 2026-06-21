@@ -133,6 +133,8 @@ use crate::lock::file::release::LoreLockFileReleaseEventData;
 use crate::lock::file::release::LoreLockFileReleaseNotFoundEventData;
 use crate::lock::file::status::LoreLockFileStatusBeginEventData;
 use crate::lock::file::status::LoreLockFileStatusEventData;
+use crate::lock::file::message_send::LoreLockFileMessageSendEventData;
+use crate::lock::file::message_send::LoreLockFileMessageSendErrorEventData;
 use crate::lore::execution_context;
 use crate::metadata::Metadata;
 use crate::metadata::MetadataError;
@@ -709,6 +711,10 @@ pub enum LoreEvent {
     LockFileRelease(LoreLockFileReleaseEventData),
     /// A file lock to release was not found.
     LockFileReleaseNotFound(LoreLockFileReleaseNotFoundEventData),
+    /// A message was sent to a lock holder.
+    LockMessageSend(LoreLockFileMessageSendEventData),
+    /// A lock message could not be sent.
+    LockMessageSendError(LoreLockFileMessageSendErrorEventData),
     /// Metadata was cleared on a file.
     MetadataClearFile(LoreMetadataClearFileEventData),
     /// Metadata was cleared on a revision.

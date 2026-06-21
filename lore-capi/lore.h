@@ -1517,6 +1517,26 @@ typedef struct lore_lock_file_release_not_found_event_data_t {
   uint32_t _unused;
 } lore_lock_file_release_not_found_event_data_t;
 
+// Data for an event reporting a lock message was sent.
+typedef struct lore_lock_file_message_send_event_data_t {
+  // Path whose lock the message was sent about.
+  struct lore_string_t path;
+  // Branch the lock is on.
+  lore_branch_id_t branch;
+  // User ID of the lock holder who received the message.
+  struct lore_string_t to_user_id;
+  // Type of message sent.
+  struct lore_string_t message_type;
+  // Optional note attached to the message.
+  struct lore_string_t note;
+} lore_lock_file_message_send_event_data_t;
+
+// Data for an event reporting that a lock message could not be sent.
+typedef struct lore_lock_file_message_send_error_event_data_t {
+  // Reason the message could not be sent.
+  struct lore_string_t reason;
+} lore_lock_file_message_send_error_event_data_t;
+
 // Data for an event reporting that a file's metadata was cleared.
 typedef struct lore_metadata_clear_file_event_data_t {
   // Path of the file whose metadata was cleared.
@@ -2879,6 +2899,10 @@ enum lore_event_id_t {
   LORE_EVENT_LOCK_FILE_RELEASE,
   // A file lock to release was not found.
   LORE_EVENT_LOCK_FILE_RELEASE_NOT_FOUND,
+  // A message was sent to a lock holder.
+  LORE_EVENT_LOCK_MESSAGE_SEND,
+  // A lock message could not be sent.
+  LORE_EVENT_LOCK_MESSAGE_SEND_ERROR,
   // Metadata was cleared on a file.
   LORE_EVENT_METADATA_CLEAR_FILE,
   // Metadata was cleared on a revision.
@@ -3183,6 +3207,8 @@ typedef struct lore_event_t {
     struct lore_lock_file_query_event_data_t lock_file_query;
     struct lore_lock_file_release_event_data_t lock_file_release;
     struct lore_lock_file_release_not_found_event_data_t lock_file_release_not_found;
+    struct lore_lock_file_message_send_event_data_t lock_message_send;
+    struct lore_lock_file_message_send_error_event_data_t lock_message_send_error;
     struct lore_metadata_clear_file_event_data_t metadata_clear_file;
     struct lore_metadata_clear_revision_event_data_t metadata_clear_revision;
     struct lore_path_ignore_event_data_t path_ignore;
@@ -3867,6 +3893,20 @@ typedef struct lore_lock_file_release_args_t {
   // Owner id of the lock
   struct lore_string_t owner_id;
 } lore_lock_file_release_args_t;
+
+// Arguments for sending a message to a file lock holder.
+typedef struct lore_lock_file_message_send_args_t {
+  // Path of the file whose lock the message concerns.
+  struct lore_string_t file_path;
+  // Branch the lock is on.
+  struct lore_string_t branch;
+  // User ID of the lock holder to send the message to.
+  struct lore_string_t to_user_id;
+  // Type of message being sent.
+  struct lore_string_t message_type;
+  // Optional note attached to the message.
+  struct lore_string_t note;
+} lore_lock_file_message_send_args_t;
 
 // Arguments for adding a new link to a linked repository at the given path.
 typedef struct lore_link_add_args_t {
@@ -7571,6 +7611,69 @@ int32_t lore_lock_file_release(const struct lore_global_args_t *globals,
 void lore_lock_file_release_async(const struct lore_global_args_t *globals,
                                   const struct lore_lock_file_release_args_t *args,
                                   struct lore_event_callback_config_t callback);
+
+// Send a message to the holder of a file lock.
+//
+// This allows desktop users to request unlock from lock holders through
+// the VCS layer.
+//
+// # Events
+//
+// Events are delivered via the callback as `lore_event_t`. Use the `tag`
+// field to identify the event type.
+//
+// ## Standard Events
+//
+// These events are emitted by all interface functions:
+//
+// | Tag | Data Type | Description |
+// |-----|-----------|-------------|
+// | `LORE_EVENT_LOG` | `lore_log_event_data_t` | Diagnostic messages
+// | `LORE_EVENT_ERROR` | `lore_error_event_data_t` | Error occurred
+// | `LORE_EVENT_COMPLETE` | `lore_complete_event_data_t` | End of execution
+// | `LORE_EVENT_END` | `lore_end_event_data_t` | Callback termination |
+//
+// ## Lock Events
+//
+// | Tag | Data Type | Description |
+// |-----|-----------|-------------|
+// | `LORE_EVENT_LOCK_MESSAGE_SEND` | `lore_lock_file_message_send_event_data_t` |
+// | Message sent to lock holder |
+// | `LORE_EVENT_LOCK_MESSAGE_SEND_ERROR` | `lore_lock_file_message_send_error_event_data_t` |
+// | Message could not be sent |
+int32_t lore_lock_file_message_send(const struct lore_global_args_t *globals,
+                                    const struct lore_lock_file_message_send_args_t *args,
+                                    struct lore_event_callback_config_t callback);
+
+// Asynchronous version of `lore_lock_file_message_send`.
+//
+// # Events
+//
+// Events are delivered via the callback as `lore_event_t`. Use the `tag`
+// field to identify the event type.
+//
+// ## Standard Events
+//
+// These events are emitted by all interface functions:
+//
+// | Tag | Data Type | Description |
+// |-----|-----------|-------------|
+// | `LORE_EVENT_LOG` | `lore_log_event_data_t` | Diagnostic messages
+// | `LORE_EVENT_ERROR` | `lore_error_event_data_t` | Error occurred
+// | `LORE_EVENT_COMPLETE` | `lore_complete_event_data_t` | End of execution
+// | `LORE_EVENT_END` | `lore_end_event_data_t` | Callback termination |
+//
+// ## Lock Events
+//
+// | Tag | Data Type | Description |
+// |-----|-----------|-------------|
+// | `LORE_EVENT_LOCK_MESSAGE_SEND` | `lore_lock_file_message_send_event_data_t` |
+// | Message sent to lock holder |
+// | `LORE_EVENT_LOCK_MESSAGE_SEND_ERROR` | `lore_lock_file_message_send_error_event_data_t` |
+// | Message could not be sent |
+void lore_lock_file_message_send_async(const struct lore_global_args_t *globals,
+                                       const struct lore_lock_file_message_send_args_t *args,
+                                       struct lore_event_callback_config_t callback);
 
 // Add a link to another repository.
 //

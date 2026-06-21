@@ -70,6 +70,7 @@ pub enum LoreCommand {
     LockFileStatus(crate::lock::LoreLockFileStatusArgs),
     LockFileQuery(crate::lock::LoreLockFileQueryArgs),
     LockFileRelease(crate::lock::LoreLockFileReleaseArgs),
+    LockFileMessageSend(crate::lock::LoreLockFileMessageSendArgs),
     LinkAdd(crate::link::LoreLinkAddArgs),
     LinkRemove(crate::link::LoreLinkRemoveArgs),
     LinkList(crate::link::LoreLinkListArgs),
