@@ -32,6 +32,7 @@ use crate::authnz::rebac::grpc_get_rebac_client;
 use crate::grpc::ServerResultExt;
 use crate::grpc::extract_correlation_id;
 use crate::grpc::get_user_id;
+use crate::grpc::get_authorization;
 use crate::grpc::get_write_token;
 use crate::grpc::hook_error_to_status;
 use crate::grpc::warn_error_to_status;
@@ -50,6 +51,7 @@ pub async fn handler(
     instrument_provider: &impl InstrumentProvider,
 ) -> Result<Response<RepositoryCreateResponse>, Status> {
     let user_id = get_user_id(request.extensions());
+    let user_info = get_authorization(request.extensions());
     let correlation_id = extract_correlation_id(&request).unwrap_or_default();
     let authorization = request
         .metadata()
@@ -59,6 +61,18 @@ pub async fn handler(
     let req = request.into_inner();
 
     let id: RepositoryId = Context::from(req.id).into();
+ 
+    // SBAI-4213: enforce the "write" permission on this mutating RPC.
+    if let Ok(authz) = user_info.as_ref()
+        && !authz.is_service_account.unwrap_or_default()
+    {
+        crate::auth::jwt::verify_permission(
+            authz,
+            id,
+            crate::auth::jwt::PERMISSION_WRITE,
+        )
+        .map_err(|_| Status::permission_denied("write permission required for this repository"))?;
+    }
 
     let execution = setup_execution(module_path!(), correlation_id.clone(), user_id.clone());
 

@@ -55,7 +55,8 @@ pub async fn handler(
     // this should be upgraded to check for the correct permission rather than
     // hardwired to service accounts. For now used to protect while allowing mirroring
     let mut bypass_protection = false;
-    if let Ok(user_info) = user_info
+ 
+    if let Ok(user_info) = user_info.as_ref()
         && user_info.is_service_account.unwrap_or_default()
     {
         bypass_protection = true;
@@ -64,6 +65,18 @@ pub async fn handler(
     let execution = setup_execution(module_path!(), correlation_id, user_id);
 
     let id: RepositoryId = Context::from(req.id).into();
+ 
+    // SBAI-4213: enforce the "write" permission on this mutating RPC.
+    if let Ok(authz) = user_info.as_ref()
+        && !authz.is_service_account.unwrap_or_default()
+    {
+        crate::auth::jwt::verify_permission(
+            authz,
+            id,
+            crate::auth::jwt::PERMISSION_WRITE,
+        )
+        .map_err(|_| Status::permission_denied("write permission required for this repository"))?;
+    }
     let repository = Arc::new(RepositoryContext::new_server_context(
         immutable_store,
         mutable_store,

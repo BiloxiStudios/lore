@@ -16,6 +16,7 @@ use tracing::warn;
 
 use crate::grpc::extract_correlation_id;
 use crate::grpc::get_repository;
+use crate::grpc::get_authorization;
 use crate::grpc::get_user_id;
 use crate::util::setup_execution;
 
@@ -26,6 +27,19 @@ pub async fn handler(
     mutable_store: Arc<dyn lore_storage::MutableStore>,
 ) -> Result<Response<BranchUnprotectResponse>, Status> {
     let repository_id = get_repository(request.metadata())?;
+    let user_info = get_authorization(request.extensions());
+ 
+    // SBAI-4213: enforce the "write" permission on this mutating RPC.
+    if let Ok(authz) = user_info.as_ref()
+        && !authz.is_service_account.unwrap_or_default()
+    {
+        crate::auth::jwt::verify_permission(
+            authz,
+            repository_id,
+            crate::auth::jwt::PERMISSION_WRITE,
+        )
+        .map_err(|_| Status::permission_denied("write permission required for this repository"))?;
+    }
     let user_id = get_user_id(request.extensions());
     let correlation_id = extract_correlation_id(&request).unwrap_or_default();
     let req = request.into_inner();
