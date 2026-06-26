@@ -45,6 +45,14 @@ pub struct ResourcePermission {
     pub permission: Vec<String>,
 }
 
+/// The "read" permission ordinal carried in a [`ResourcePermission::permission`]
+/// list. Presence of the matching resource (regardless of permission) has
+/// historically been treated as read-level access (see [`verify_authorization`]).
+pub const PERMISSION_READ: &str = "read";
+/// The "write" permission ordinal carried in a [`ResourcePermission::permission`]
+/// list. Required by every mutating RPC (SBAI-4213).
+pub const PERMISSION_WRITE: &str = "write";
+
 impl ResourcePermission {
     pub fn is_wildcard_resource(&self) -> bool {
         self.resource_id == "urc-*"
@@ -52,6 +60,16 @@ impl ResourcePermission {
 
     pub fn matches_repository(&self, repository_id: &String) -> bool {
         self.resource_id == *repository_id || self.is_wildcard_resource()
+    }
+
+    /// SBAI-4213: does this resource grant `permission` (e.g. `"write"`)?
+    ///
+    /// The check is membership in the token's `permission` Vec. An empty Vec
+    /// grants nothing — historically the field was minted-but-unenforced, so a
+    /// token that lists a repo with no `permission` entries is read-presence
+    /// only and must NOT pass a write gate.
+    pub fn grants(&self, permission: &str) -> bool {
+        self.permission.iter().any(|p| p == permission)
     }
 }
 
@@ -180,6 +198,38 @@ pub fn verify_authorization(
     Err(JwtVerifierError::NotAuthorized)
 }
 
+/// SBAI-4213: authorize `required_permission` on `repository`.
+///
+/// Unlike [`verify_authorization`] — which only checks that the token *lists*
+/// the repository (read-presence) and is run for EVERY RPC by the shared
+/// `JWTInterceptor` — this gate additionally requires the matching resource to
+/// carry `required_permission` (e.g. `"write"`) in its `permission` Vec. It is
+/// the close for the historical read/write gap: a read-only Lore Service Grant
+/// that merely lists a repo (`permission: ["read"]`) must not be able to mutate
+/// it. Mutating handlers (branch push/create/delete, repository create/delete,
+/// metadata set, protect/unprotect) call this with [`PERMISSION_WRITE`].
+///
+/// A wildcard resource (`urc-*`) still applies, but only if it itself carries
+/// the permission — a wildcard read grant does not silently confer write.
+pub fn verify_permission(
+    authorization: &AuthorizationToken,
+    repository: lore_revision::lore::RepositoryId,
+    required_permission: &str,
+) -> Result<(), JwtVerifierError> {
+    if let Some(resources) = authorization.resources.as_ref() {
+        let checked_repository = format!("urc-{repository}");
+        for authorized_resource in resources.iter() {
+            if authorized_resource.matches_repository(&checked_repository)
+                && authorized_resource.grants(required_permission)
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    Err(JwtVerifierError::NotAuthorized)
+}
+
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
@@ -254,6 +304,105 @@ mod tests {
         verify_authorization(&authorization_token, allowed_context).expect("verify auth failed");
         verify_authorization(&authorization_token, unexpected_context)
             .expect_err("verify auth should have failed");
+    }
+
+    // SBAI-4213: write-permission enforcement (close the read/write gap).
+    fn authz_with_resources(resources: Vec<ResourcePermission>) -> AuthorizationToken {
+        AuthorizationToken {
+            audience: vec!["lore-service".to_string()],
+            env: "test".to_string(),
+            expires: 1234,
+            user_id: "user-abc".to_string(),
+            idp: "studiobrain-accounts".to_string(),
+            issuer: "citybrains-backend".to_string(),
+            name: "user-abc".to_string(),
+            preferred_username: "user-abc".to_string(),
+            groups: None,
+            is_service_account: Some(false),
+            issued_at: 123,
+            resources: Some(resources),
+        }
+    }
+
+    #[test]
+    fn write_permission_rejects_read_only_token() {
+        // A read-only LSG that lists the repo passes verify_authorization (read
+        // presence) but MUST be rejected by the write gate.
+        let repo_id = "urc-0194b726b34e72b0b45550b88a967076".to_string();
+        let read_only = authz_with_resources(vec![ResourcePermission {
+            resource_id: repo_id.clone(),
+            permission: vec![PERMISSION_READ.to_string()],
+        }]);
+        let context: RepositoryId = Context::from_str("0194b726b34e72b0b45550b88a967076")
+            .unwrap()
+            .into();
+
+        // read presence is granted ...
+        verify_authorization(&read_only, context).expect("read presence should pass");
+        // ... but write is denied.
+        verify_permission(&read_only, context, PERMISSION_WRITE)
+            .expect_err("read-only token must be rejected on write");
+        // read permission is satisfied.
+        verify_permission(&read_only, context, PERMISSION_READ).expect("read should pass");
+    }
+
+    #[test]
+    fn write_permission_allows_read_write_token() {
+        let repo_id = "urc-0194b726b34e72b0b45550b88a967076".to_string();
+        let read_write = authz_with_resources(vec![ResourcePermission {
+            resource_id: repo_id,
+            permission: vec![PERMISSION_READ.to_string(), PERMISSION_WRITE.to_string()],
+        }]);
+        let context: RepositoryId = Context::from_str("0194b726b34e72b0b45550b88a967076")
+            .unwrap()
+            .into();
+        verify_permission(&read_write, context, PERMISSION_WRITE)
+            .expect("read+write token must pass the write gate");
+    }
+
+    #[test]
+    fn write_permission_denies_empty_permission_and_other_repo() {
+        let repo_id = "urc-0194b726b34e72b0b45550b88a967076".to_string();
+        // Resource matches but carries NO permission entries (minted-but-unenforced
+        // legacy shape) -> write must be denied.
+        let empty_perm = authz_with_resources(vec![ResourcePermission {
+            resource_id: repo_id,
+            permission: vec![],
+        }]);
+        let context: RepositoryId = Context::from_str("0194b726b34e72b0b45550b88a967076")
+            .unwrap()
+            .into();
+        verify_permission(&empty_perm, context, PERMISSION_WRITE)
+            .expect_err("empty permission Vec must not grant write");
+
+        // A write grant on a DIFFERENT repo must not authorize this one.
+        let other = authz_with_resources(vec![ResourcePermission {
+            resource_id: "urc-0192ae48ccf17060bc1ba9d04f6acb2f".to_string(),
+            permission: vec![PERMISSION_WRITE.to_string()],
+        }]);
+        verify_permission(&other, context, PERMISSION_WRITE)
+            .expect_err("write grant on another repo must not authorize this repo");
+    }
+
+    #[test]
+    fn write_permission_wildcard_requires_the_permission() {
+        let context: RepositoryId = Context::from_str("0194b726b34e72b0b45550b88a967076")
+            .unwrap()
+            .into();
+        // Wildcard READ grant -> no write.
+        let wildcard_read = authz_with_resources(vec![ResourcePermission {
+            resource_id: "urc-*".to_string(),
+            permission: vec![PERMISSION_READ.to_string()],
+        }]);
+        verify_permission(&wildcard_read, context, PERMISSION_WRITE)
+            .expect_err("wildcard read grant must not confer write");
+        // Wildcard WRITE grant -> write allowed.
+        let wildcard_write = authz_with_resources(vec![ResourcePermission {
+            resource_id: "urc-*".to_string(),
+            permission: vec![PERMISSION_READ.to_string(), PERMISSION_WRITE.to_string()],
+        }]);
+        verify_permission(&wildcard_write, context, PERMISSION_WRITE)
+            .expect("wildcard write grant should confer write");
     }
 
     #[test]
@@ -549,6 +698,92 @@ mod tests {
 
             let verified_token = verifier.verify_token(&encoded_token).await?;
             assert_eq!(original_token, verified_token);
+
+            Ok(())
+        }
+
+        // SBAI-4233 (EW.2.7): end-to-end attribution + scope enforcement.
+        //
+        // Builds tokens in the EXACT shape StudioBrain accounts mints for a
+        // per-user write LSG (create_lore_user_token): sub = the editing user,
+        // identity fields populated (env/name/preferred_username/idp),
+        // is_service_account = false, and resources carrying the native
+        // permission Vec. Verifies through lore's REAL JwtVerifier, then asserts:
+        //   (1) attribution — the decoded user_id (== sub) is the editing user,
+        //       i.e. what execution_context().user_id() stamps as the author; and
+        //   (2) scope enforcement — a read+write token passes the write gate
+        //       while a read-only token (same user, same repo) is rejected.
+        fn accounts_native_lsg(
+            editing_user: &str,
+            repo_urc: &str,
+            permission: &[&str],
+        ) -> serde_json::Value {
+            json!({
+                "iss": "citybrains-backend",
+                "aud": "lore-service",
+                "sub": editing_user,            // the AUTHOR lore attributes to
+                "env": "prod",
+                "name": editing_user,           // NON-PII (the stable lore id)
+                "preferred_username": editing_user,
+                "idp": "studiobrain-accounts",
+                "is_service_account": false,
+                "resources": [
+                    { "resource_id": repo_urc,
+                      "permission": permission.iter().collect::<Vec<_>>() }
+                ],
+                "iat": 1,
+                "exp": SystemTime::now()
+                    .duration_since(UNIX_EPOCH).unwrap()
+                    .add(Duration::from_secs(60)).as_secs(),
+            })
+        }
+
+        #[tokio::test]
+        async fn attribution_and_write_enforcement_native_shape()
+        -> Result<(), Box<dyn Error>> {
+            use std::str::FromStr;
+
+            use lore_base::types::Context;
+            use lore_revision::lore::RepositoryId;
+
+            let mut service = MockTestJWKService::new();
+            service.expect_get_key().returning(|_| {
+                Ok((
+                    DecodingKey::from_secret(AGREED_UPON_SIGNING_SECRET.as_ref()),
+                    AGREED_UPON_ALGORITHM,
+                ))
+            });
+            let verifier = JwtVerifier {
+                jwk_service: Arc::new(service),
+                jwt_issuer: Some("citybrains-backend".to_string()),
+                jwt_audience: Some(vec!["lore-service".to_string()]),
+            };
+
+            let repo_hex = "0194b726b34e72b0b45550b88a967076";
+            let repo_urc = format!("urc-{repo_hex}");
+            let repository: RepositoryId = Context::from_str(repo_hex).unwrap().into();
+            let editor = "user-42";
+
+            // --- a per-user WRITE LSG ------------------------------------------
+            let write_jwt = encode_jwt(&accounts_native_lsg(editor, &repo_urc, &["read", "write"]));
+            let write_token = verifier.verify_token(&write_jwt).await?;
+            // (1) attribution: the author lore will stamp is the editing user.
+            assert_eq!(write_token.user_id, editor);
+            assert_eq!(write_token.is_service_account, Some(false));
+            // (2a) the write gate passes for a read+write token.
+            verify_authorization(&write_token, repository).expect("read presence");
+            verify_permission(&write_token, repository, PERMISSION_WRITE)
+                .expect("write token must pass the write gate");
+
+            // --- a read-only LSG (same user, same repo) -----------------------
+            let read_jwt = encode_jwt(&accounts_native_lsg(editor, &repo_urc, &["read"]));
+            let read_token = verifier.verify_token(&read_jwt).await?;
+            assert_eq!(read_token.user_id, editor); // still correctly attributed
+            // read presence still granted ...
+            verify_authorization(&read_token, repository).expect("read presence");
+            // ... but the write gate REJECTS it (the read/write gap is closed).
+            verify_permission(&read_token, repository, PERMISSION_WRITE)
+                .expect_err("a read-only LSG must be rejected on write");
 
             Ok(())
         }

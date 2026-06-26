@@ -92,10 +92,32 @@ pub async fn handler(
     // this should be upgraded to check for the correct permission rather than
     // hardwired to service accounts. For now used to protect while allowing mirroring
     let mut bypass_protection = false;
-    if let Ok(user_info) = user_info
+    if let Ok(user_info) = user_info.as_ref()
         && user_info.is_service_account.unwrap_or_default()
     {
         bypass_protection = true;
+    }
+
+    // SBAI-4213: enforce the "write" permission on this mutating RPC.
+    //
+    // The shared `JWTInterceptor` only runs `verify_authorization`, which checks
+    // that the token *lists* this repository (read presence). Historically the
+    // per-resource `permission` Vec was minted but never enforced, so a
+    // read-only Lore Service Grant that names the repo could push. With per-user
+    // write LSGs (EW.2) a token now carries `permission: ["read"]` or
+    // `["read","write"]`; a non-service caller must hold `write` to push here.
+    //
+    // Service accounts (the trusted mirroring path) keep their existing bypass —
+    // they are gated by `bypass_protection` above, not by per-resource scopes.
+    if let Ok(authz) = user_info.as_ref()
+        && !authz.is_service_account.unwrap_or_default()
+    {
+        crate::auth::jwt::verify_permission(
+            authz,
+            repository,
+            crate::auth::jwt::PERMISSION_WRITE,
+        )
+        .map_err(|_| Status::permission_denied("write permission required for this repository"))?;
     }
 
     let client_ip: Option<String> = extract_client_ip(&request).map(|ip_addr| ip_addr.to_string());
