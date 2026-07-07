@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+jsonwebtoken = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
