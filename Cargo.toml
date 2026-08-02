@@ -64,7 +64,7 @@ directories = "6.0.0"
 enum_dispatch = "0.3.13"
 tracing-appender = "0.2.3"
 tracing-ecs = "0.4.1"
-tracing-opentelemetry = "0.32.0"
+tracing-opentelemetry = "0.33"
 fastcdc = "3.2.1"
 futures = "0.3.31"
 glob-match = "0.2.1"
@@ -83,9 +83,9 @@ libc = "0.2.175"
 lz4-sys = "1.11"
 zstd-sys = { version = "2.0", default-features = false, features = ["experimental"] }
 mockall = "0.13.1"
-opentelemetry = "0.31.0"
-opentelemetry-otlp = { version = "0.31.0", features = ["grpc-tonic", "tls", "tls-roots"] }
-opentelemetry_sdk = { version = "0.31.0", features = ["rt-tokio"] }
+opentelemetry = "0.32.0"
+opentelemetry-otlp = { version = "0.32.0", features = ["grpc-tonic", "tls", "tls-roots"] }
+opentelemetry_sdk = { version = "0.32.1", features = ["rt-tokio"] }
 opentelemetry-semantic-conventions = { version = "0.31.0", features = ["semconv_experimental"] }
 parking_lot = { version = "0.12.4", features = ["arc_lock"] }
 pin-project = "1.1.10"
