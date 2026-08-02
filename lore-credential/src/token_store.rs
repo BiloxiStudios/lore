@@ -94,14 +94,16 @@ static TOKEN_MAP: OnceLock<Mutex<Option<TokenMap>>> = OnceLock::new();
 
 pub fn tokens_only_for_recipient_domain(domain: String) -> impl FnMut(&&IdentityToken) -> bool {
     move |item: &&IdentityToken| {
-        // backwards compatibility with old `IdentityToken` that don't have the acceptable_root_domains
-        // Once end users are using the latest version of Lore then we can remove this case. Without
-        // this check, new Lore clients with old tokens will have to run login again
-        if item.acceptable_root_domains.is_empty() {
-            true
-        } else {
-            domain_in_root_domains(&domain, &item.acceptable_root_domains)
-        }
+        // A token without recipient constraints carries no evidence about which
+        // remotes may receive it. Treating the empty set as "any domain" made
+        // such a token selectable for an arbitrary recipient — including a
+        // look-alike host — which defeats the label-boundary check below.
+        // Legacy tokens predating `acceptable_root_domains` must therefore be
+        // reissued by logging in again rather than being sent anywhere.
+        // Callers that deliberately want an unfiltered local lookup still have
+        // `vulnerable_all_tokens`.
+        !item.acceptable_root_domains.is_empty()
+            && domain_in_root_domains(&domain, &item.acceptable_root_domains)
     }
 }
 
@@ -1159,6 +1161,71 @@ impl NonceSequence for CounterNonceSequence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cached_entry(remote: &str, acceptable_root_domains: Vec<String>) -> RemoteIdentity {
+        RemoteIdentity {
+            remote: remote.into(),
+            token: vec![IdentityToken {
+                user_id: "alice".into(),
+                token: "encrypted-token".into(),
+                acceptable_root_domains,
+                refresh_token: None,
+            }],
+        }
+    }
+
+    fn recipient_filter_selects_token(entry: &RemoteIdentity, domain: &str) -> bool {
+        entry
+            .token
+            .iter()
+            .find(tokens_only_for_recipient_domain(domain.into()))
+            .is_some()
+    }
+
+    #[test]
+    fn empty_root_cached_authn_token_is_not_selected() {
+        let entry = cached_entry("https://auth.example.net", vec![]);
+
+        assert!(!recipient_filter_selects_token(&entry, "evilexample.net"));
+        assert!(!recipient_filter_selects_token(&entry, "example.net"));
+    }
+
+    #[test]
+    fn empty_root_cached_authz_token_is_not_selected() {
+        // Resource-scoped (authz) entries carry a path component; the recipient
+        // filter must treat them exactly like the authn case.
+        let entry = cached_entry(
+            "https://auth.example.net/00112233445566778899aabbccddeeff",
+            vec![],
+        );
+
+        assert!(!recipient_filter_selects_token(&entry, "evilexample.net"));
+        assert!(!recipient_filter_selects_token(&entry, "example.net"));
+    }
+
+    #[test]
+    fn cached_token_rejects_mid_label_lookalike() {
+        let entry = cached_entry("https://auth.example.net", vec!["example.net".into()]);
+
+        assert!(!recipient_filter_selects_token(&entry, "evilexample.net"));
+    }
+
+    #[test]
+    fn recipient_filter_accepts_apex_and_true_subdomain() {
+        let entry = cached_entry("https://auth.example.net", vec!["example.net".into()]);
+
+        assert!(recipient_filter_selects_token(&entry, "example.net"));
+        assert!(recipient_filter_selects_token(&entry, "lore.example.net"));
+    }
+
+    #[test]
+    fn explicit_unfiltered_local_lookup_still_selects_legacy_token() {
+        // Callers that deliberately opt out of recipient filtering are
+        // unaffected: only the recipient-scoped predicate fails closed.
+        let entry = cached_entry("https://auth.example.net", vec![]);
+
+        assert!(entry.token.iter().find(vulnerable_all_tokens()).is_some());
+    }
 
     #[test]
     fn refresh_token_serde_default_none() {
